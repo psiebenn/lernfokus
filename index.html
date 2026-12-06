@@ -146,6 +146,25 @@ dl.facts dd{text-align:right;font-variant-numeric:tabular-nums}
 .hmeta b{color:var(--ink);font-weight:500}
 .hdel{background:none;border:0;color:var(--muted);padding:0 12px;font-size:1.2rem;line-height:1}
 .hdel:hover{color:var(--pause)}
+.hedit{font-size:1rem;padding:0 8px}
+.hedit:hover{color:var(--learn)}
+.edit{display:flex;flex-direction:column;gap:20px}
+.edit h1{font-size:clamp(1.9rem,5.5vw,2.4rem)}
+.elist{display:flex;flex-direction:column;border-top:1px solid var(--line)}
+.erow{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.etag{font-size:.8rem;font-weight:600;padding:4px 10px;border-radius:999px;background:var(--learn-soft);color:var(--learn);border:0;min-width:6.5em;text-align:center}
+.etag.pause{background:var(--pause-soft);color:var(--pause)}
+.etag:hover{outline:1px solid currentColor}
+.etime{color:var(--muted);font-size:.9rem;flex:1;min-width:5.5em;font-variant-numeric:tabular-nums}
+.edur{display:flex;align-items:center;gap:6px;color:var(--muted)}
+.edur input,.edtarget input{width:4.4em;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit;text-align:center}
+.edur input.changed{border-color:var(--learn)}
+.eact{display:flex;align-items:center;justify-content:flex-end;gap:4px;min-width:6.4em}
+@media (max-width:440px){.etag{min-width:5.4em}.edur{margin-left:auto}.etime{order:5;flex-basis:100%;margin-top:-2px;font-size:.82rem}}
+.eact .textbtn{font-size:.88rem;padding:4px 6px}
+.edtarget{display:flex;align-items:center;gap:8px;color:var(--muted)}
+.edsum{color:var(--muted);font-size:.95rem;display:flex;flex-wrap:wrap;gap:4px 18px}
+.edsum b{color:var(--ink);font-weight:500}
 .hconfirm{flex:1;display:flex;align-items:center;justify-content:space-between;gap:10px 16px;flex-wrap:wrap;padding:10px 4px}
 .hconfirm .row{gap:8px}
 .small{padding:7px 16px!important;font-size:.88rem!important}
@@ -313,7 +332,18 @@ dl.facts dd{text-align:right;font-variant-numeric:tabular-nums}
       <h2>Details</h2>
       <dl class="facts num" id="facts"></dl>
     </section>
-    <button class="primary" id="newBtn">Neue Session</button>
+    <div class="row"><button class="primary" id="newBtn">Neue Session</button><button class="ghost" id="editBtn" hidden>Bearbeiten</button></div>
+  </main>
+
+  <!-- Session bearbeiten -->
+  <main id="vEdit" class="edit" hidden>
+    <div><div class="label" id="edDate"></div><h1>Session bearbeiten</h1></div>
+    <p class="hint">Ändere die Dauer einzelner Phasen. Alles danach rückt automatisch nach. Hast du vergessen, auf Pause zu drücken? Kürze den Lernblock und füge mit „+ Pause“ die Pause ein, die du tatsächlich gemacht hast. Ein Klick auf „Lernen“ oder „Pause“ ändert die Art der Phase.</p>
+    <div class="edtarget"><label for="edTarget">Ziel</label><input id="edTarget" type="number" min="1" max="16" inputmode="numeric"> <span>Pomodori</span></div>
+    <div class="elist" id="edList"></div>
+    <div class="edsum num" id="edSum"></div>
+    <p class="hint" id="edMsg"></p>
+    <div class="row"><button class="primary" id="edSave">Änderungen speichern</button><button class="ghost" id="edCancel">Abbrechen</button></div>
   </main>
 </div>
 
@@ -334,7 +364,7 @@ const clear=()=>{try{localStorage.removeItem(KEY)}catch(e){}};
 function load(){try{return JSON.parse(localStorage.getItem(KEY))}catch(e){return null}}
 const planned=type=>(type==='learn'?S.learnMin:S.pauseMin)*60000;
 function show(v){
-  ['vSetup','vRun','vReport','vStats'].forEach(x=>$(x).hidden=x!==v);
+  ['vSetup','vRun','vReport','vStats','vEdit'].forEach(x=>$(x).hidden=x!==v);
   $('nav').hidden=v==='vRun';
   $('navTimer').toggleAttribute('aria-current',v!=='vStats');if(v!=='vStats')$('navTimer').setAttribute('aria-current','page');
   $('navStats').toggleAttribute('aria-current',v==='vStats');if(v==='vStats')$('navStats').setAttribute('aria-current','page');
@@ -551,12 +581,13 @@ $('confirmYes').onclick=()=>{
   S.phases.push({type:S.cur.type,start:S.cur.start,end:now});
   S.end=now;clearInterval(timer);closePopup();if(pip)pip.close();
   const rec=cleanSession({start:S.start,end:S.end,target:S.target,learnMin:S.learnMin,pauseMin:S.pauseMin,phases:S.phases,resets:S.resets||0});
-  if(rec&&summary(rec).L>=60000){
+  const keep=rec&&summary(rec).L>=60000;
+  if(keep){
     Store.add(rec).then(r=>{$('histMsg').textContent=r==='none'?'Die Session ließ sich nicht speichern. Exportiere deine Daten, falls der Speicher voll ist.':''});
   }
   clear();
   document.title='Lernfokus';delete document.body.dataset.phase;
-  report(S,false);
+  report(keep?rec:S,false,keep?'done':null);
 };
 
 /* ---------- Ton & Bildschirm ---------- */
@@ -643,7 +674,7 @@ const Store={
 };
 
 /* ---------- Verlauf ---------- */
-let histAll=false,histConfirm=null,reportCtx=null;
+let histAll=false,histConfirm=null,reportCtx=null,reportD=null;
 function renderHistory(){
   $('storeMode').textContent=Store.mode==='cloud'?'In deinem Claude-Konto gespeichert':'In diesem Browser gespeichert';
   const list=Store.sessions;
@@ -657,7 +688,7 @@ function renderHistory(){
     if(histConfirm===s.id){
       h+='<div class="hrow"><div class="hconfirm"><span>Session vom '+esc(date)+' löschen?</span><div class="row"><button class="primary small warn" data-delyes="'+s.id+'">Löschen</button><button class="ghost small" data-delno>Abbrechen</button></div></div></div>';
     }else{
-      h+='<div class="hrow"><button class="hopen" data-open="'+s.id+'"><span class="hdate">'+esc(date)+'</span><span class="hmeta"><b>'+dur(m.L)+'</b> · '+Math.round(m.ratio*100)+' % Fokus · Pomodori '+m.done+' von '+s.target+'</span></button><button class="hdel" data-del="'+s.id+'" aria-label="Session vom '+esc(date)+' löschen" title="Löschen">×</button></div>';
+      h+='<div class="hrow"><button class="hopen" data-open="'+s.id+'"><span class="hdate">'+esc(date)+'</span><span class="hmeta"><b>'+dur(m.L)+'</b> · '+Math.round(m.ratio*100)+' % Fokus · Pomodori '+m.done+' von '+s.target+'</span></button><button class="hdel hedit" data-edit="'+s.id+'" aria-label="Session vom '+esc(date)+' bearbeiten" title="Bearbeiten">✎</button><button class="hdel" data-del="'+s.id+'" aria-label="Session vom '+esc(date)+' löschen" title="Löschen">×</button></div>';
     }
   });
   if(list.length>8)h+='<button class="textbtn" id="histMore" style="align-self:flex-start;margin-top:8px">'+(histAll?'Weniger anzeigen':'Alle '+list.length+' Sessions anzeigen')+'</button>';
@@ -667,6 +698,7 @@ $('histList').addEventListener('click',async e=>{
   const b=e.target.closest('button');if(!b)return;
   if(b.id==='histMore'){histAll=!histAll;renderHistory();return}
   if(b.dataset.open){const s=Store.sessions.find(x=>x.id===b.dataset.open);if(s)report(s,false,'history');return}
+  if(b.dataset.edit){const s=Store.sessions.find(x=>x.id===b.dataset.edit);if(s)openEditor(s,'history');return}
   if(b.dataset.del){histConfirm=b.dataset.del;renderHistory();const y=$('histList').querySelector('[data-delyes]');if(y)y.focus();return}
   if('delno' in b.dataset){histConfirm=null;renderHistory();return}
   if(b.dataset.delyes){const id=b.dataset.delyes;histConfirm=null;const ok=await Store.remove(id);$('histMsg').textContent=ok?'Session gelöscht.':'Löschen hat nicht geklappt. Versuch es gleich noch einmal.';renderHistory()}
@@ -704,7 +736,14 @@ $('importFile').onchange=async e=>{
 };
 
 /* ---------- Statistik ---------- */
-let range='4w',statsSample=false;
+let range='4w',statsSample=false,statsAll=false;
+$('statsBody').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.id==='statsMore'){statsAll=!statsAll;renderStats();return}
+  const find=id=>Store.sessions.find(x=>x.id===id);
+  if(b.dataset.sopen){const s=find(b.dataset.sopen);if(s)report(s,false,'stats')}
+  else if(b.dataset.sedit){const s=find(b.dataset.sedit);if(s)openEditor(s,'stats')}
+});
 try{const r=localStorage.getItem('lernfokus-range');if(['today','week','14d','4w','12w','all'].includes(r))range=r}catch(e){}
 document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{range=b.dataset.range;try{localStorage.setItem('lernfokus-range',range)}catch(e){}renderStats()});
 $('navTimer').onclick=()=>{show('vSetup');renderSetup();window.scrollTo(0,0)};
@@ -918,6 +957,13 @@ function renderStats(){
       (showWd&&inR.length<3?'<p class="note">Mit mehr Sessions werden diese Muster aussagekräftiger.</p>':'')+
     '</section>';
   }
+  if(!statsSample&&inR.length){
+    const rows=inR.slice().sort((a,b)=>b.start-a.start),shown=statsAll?rows:rows.slice(0,8);
+    h+='<section><h2>Sessions in diesem Zeitraum</h2><div class="hlist">'+shown.map(s=>{
+      const m=summary(s),d=new Date(s.start),date=d.toLocaleDateString('de-DE',{weekday:'short',day:'numeric',month:'short'})+' · '+hm(s.start);
+      return '<div class="hrow"><button class="hopen" data-sopen="'+s.id+'"><span class="hdate">'+esc(date)+'</span><span class="hmeta"><b>'+dur(m.L)+'</b> · '+Math.round(m.ratio*100)+' % Fokus · Pomodori '+m.done+' von '+s.target+'</span></button><button class="hdel hedit" data-sedit="'+s.id+'" aria-label="Session vom '+esc(date)+' bearbeiten" title="Bearbeiten">✎</button></div>';
+    }).join('')+'</div>'+(rows.length>8?'<button class="textbtn" id="statsMore" style="align-self:flex-start">'+(statsAll?'Weniger anzeigen':'Alle '+rows.length+' Sessions anzeigen')+'</button>':'')+'<p class="note">Mit ✎ korrigierst du eine Session, z. B. wenn ein Pomodoro zu lang gelaufen ist.</p></section>';
+  }
   body.innerHTML=h;
   const ta=$('toAll');if(ta)ta.onclick=()=>{range='all';renderStats()};
   const es=$('emptyStart');if(es)es.onclick=()=>{show('vSetup');renderSetup();window.scrollTo(0,0)};
@@ -925,8 +971,9 @@ function renderStats(){
 
 /* ---------- Auswertung ---------- */
 function report(D,sample,ctx){
-  S=null;show('vReport');window.scrollTo(0,0);reportCtx=ctx||null;
-  $('newBtn').textContent=ctx==='history'?'Zurück':'Neue Session';
+  S=null;show('vReport');window.scrollTo(0,0);reportCtx=ctx||null;reportD=D;
+  $('newBtn').textContent=ctx==='history'||ctx==='stats'?'Zurück':'Neue Session';
+  $('editBtn').hidden=!(ctx==='history'||ctx==='stats'||ctx==='done');
   $('sampleNote').hidden=!sample;
   const lp=D.learnMin*60000,pp=D.pauseMin*60000;
   const learns=D.phases.filter(p=>p.type==='learn'&&p.end-p.start>=30000);
@@ -1005,7 +1052,80 @@ function report(D,sample,ctx){
   $('facts').innerHTML=facts.map(([a,b])=>'<dt>'+a+'</dt><dd>'+b+'</dd>').join('');
 }
 
-$('newBtn').onclick=()=>{S=null;show('vSetup');renderSetup();if(reportCtx==='history')$('histSec').scrollIntoView({block:'start'});else window.scrollTo(0,0)};
+$('newBtn').onclick=()=>{
+  S=null;
+  if(reportCtx==='stats'){show('vStats');renderStats();window.scrollTo(0,0);return}
+  show('vSetup');renderSetup();if(reportCtx==='history')$('histSec').scrollIntoView({block:'start'});else window.scrollTo(0,0);
+};
+$('editBtn').onclick=()=>{if(reportD&&reportD.id)openEditor(reportD,reportCtx)};
+
+/* ---------- Session bearbeiten ---------- */
+let ED=null;
+function openEditor(s,back){
+  ED={orig:s,back,rows:s.phases.map(p=>({type:p.type,ms:p.end-p.start,reset:!!p.reset,changed:false}))};
+  $('edTarget').value=s.target;$('edMsg').textContent='';
+  $('edDate').textContent=new Date(s.start).toLocaleDateString('de-DE',{weekday:'long',day:'numeric',month:'long'})+' · Start '+hm(s.start);
+  show('vEdit');renderEditor();window.scrollTo(0,0);
+}
+function edBuild(){
+  const s=ED.orig;let t=s.start;const ph=[];
+  ED.rows.forEach(r=>{
+    if(!(r.ms>0))return;
+    const last=ph[ph.length-1];
+    if(last&&last.type===r.type){last.end+=r.ms;if(r.reset)last.reset=true}
+    else{const p={type:r.type,start:t,end:t+r.ms};if(r.reset)p.reset=true;ph.push(p)}
+    t+=r.ms;
+  });
+  const tg=Math.round(+$('edTarget').value);
+  return cleanSession({...s,phases:ph,end:t,target:tg>=1&&tg<=16?tg:s.target});
+}
+function renderEditor(){
+  let n=0;
+  $('edList').innerHTML=ED.rows.map((r,i)=>{
+    const learn=r.type==='learn';if(learn)n++;
+    const val=Math.round(r.ms/60000*10)/10;
+    return '<div class="erow" data-i="'+i+'">'+
+      '<button class="etag'+(learn?'':' pause')+'" data-swap="'+i+'" title="Zwischen Lernen und Pause wechseln">'+(learn?'Lernen':'Pause')+'</button>'+
+      '<span class="etime" data-time="'+i+'"></span>'+
+      '<label class="edur"><input type="number" min="0" max="600" step="1" inputmode="decimal" value="'+val+'" data-dur="'+i+'" aria-label="Dauer in Minuten"'+(r.changed?' class="changed"':'')+'> min</label>'+
+      '<span class="eact">'+(learn?'<button class="textbtn" data-addp="'+i+'" title="Danach eine Pause einfügen">+ Pause</button>':'')+
+      (ED.rows.length>1?'<button class="textbtn" data-rm="'+i+'" title="Phase entfernen" aria-label="Phase entfernen">×</button>':'')+'</span>'+
+    '</div>';
+  }).join('');
+  updateEditorMeta();
+}
+function updateEditorMeta(){
+  let t=ED.orig.start;
+  ED.rows.forEach((r,i)=>{const el=$('edList').querySelector('[data-time="'+i+'"]');if(el)el.textContent=(r.ms>0?hm(t)+'–'+hm(t+r.ms):'wird entfernt');if(r.ms>0)t+=r.ms});
+  const rec=edBuild(),m=rec?summary(rec):null,ok=!!(m&&m.L>=60000);
+  $('edSave').disabled=!ok;$('edSave').style.opacity=ok?'':'.5';
+  $('edSum').innerHTML=m?'<span>Gelernt <b>'+dur(m.L)+'</b></span><span>Pause <b>'+dur(m.P)+'</b></span><span>Fokus <b>'+Math.round(m.ratio*100)+' %</b></span><span>Pomodori <b>'+m.done+' von '+rec.target+'</b></span><span>Ende <b>'+hm(rec.end)+'</b></span>':'';
+  if(!ok)$('edMsg').textContent='Eine Session braucht mindestens 1 Minute Lernzeit.';
+  else if($('edMsg').textContent.startsWith('Eine Session braucht'))$('edMsg').textContent='';
+}
+$('edList').addEventListener('input',e=>{
+  const i=e.target.dataset.dur;if(i==null)return;
+  const v=parseFloat(String(e.target.value).replace(',','.'));
+  ED.rows[i].ms=isFinite(v)&&v>0?Math.min(600,v)*60000:0;ED.rows[i].changed=true;e.target.classList.add('changed');
+  updateEditorMeta();
+});
+$('edList').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+  if(d.swap!=null){const r=ED.rows[+d.swap];r.type=r.type==='learn'?'pause':'learn';r.changed=true;renderEditor()}
+  else if(d.addp!=null){const i=+d.addp;ED.rows.splice(i+1,0,{type:'pause',ms:5*60000,reset:false,changed:true});renderEditor();const inp=$('edList').querySelector('[data-dur="'+(i+1)+'"]');if(inp){inp.focus();inp.select()}}
+  else if(d.rm!=null){ED.rows.splice(+d.rm,1);renderEditor()}
+});
+$('edTarget').addEventListener('input',updateEditorMeta);
+$('edCancel').onclick=()=>{const o=ED.orig,b=ED.back;ED=null;report(o,false,b)};
+$('edSave').onclick=async()=>{
+  const rec=edBuild();if(!rec||summary(rec).L<60000)return;
+  $('edSave').disabled=true;
+  const r=await Store.add(rec);
+  $('edSave').disabled=false;
+  if(r==='none'){$('edMsg').textContent='Speichern hat nicht geklappt. Versuch es gleich noch einmal.';return}
+  const b=ED.back;ED=null;report(rec,false,b);
+  $('histMsg').textContent='Session aktualisiert.';
+};
 $('sampleBtn').onclick=()=>{
   const m=60000,st=new Date();st.setHours(14,10,0,0);let t=st.getTime();
   const seq=[['learn',22],['pause',5],['learn',27],['pause',9],['learn',20],['pause',6],['learn',31],['pause',14],['learn',18],['pause',5],['learn',21]];
