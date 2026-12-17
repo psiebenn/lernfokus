@@ -343,7 +343,11 @@ dl.facts dd{text-align:right;font-variant-numeric:tabular-nums}
     <div class="elist" id="edList"></div>
     <div class="edsum num" id="edSum"></div>
     <p class="hint" id="edMsg"></p>
-    <div class="row"><button class="primary" id="edSave">Änderungen speichern</button><button class="ghost" id="edCancel">Abbrechen</button></div>
+    <div class="row"><button class="primary" id="edSave">Änderungen speichern</button><button class="ghost" id="edCancel">Abbrechen</button><button class="textbtn" id="edDelete" style="margin-left:auto">Session löschen</button></div>
+    <div class="confirm" id="edDelConfirm" hidden>
+      <p><strong>Diese Session endgültig löschen?</strong> Sie verschwindet aus dem Verlauf und aus der Statistik. Das lässt sich nicht rückgängig machen.</p>
+      <div class="row"><button class="primary warn" id="edDelYes">Löschen</button><button class="ghost" id="edDelNo">Abbrechen</button></div>
+    </div>
   </main>
 </div>
 
@@ -736,10 +740,13 @@ $('importFile').onchange=async e=>{
 };
 
 /* ---------- Statistik ---------- */
-let range='4w',statsSample=false,statsAll=false;
+let range='4w',statsSample=false,statsAll=false,statsConfirm=null;
 $('statsBody').addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;
   if(b.id==='statsMore'){statsAll=!statsAll;renderStats();return}
+  if(b.dataset.sdel){statsConfirm=b.dataset.sdel;renderStats();const y=$('statsBody').querySelector('[data-sdelyes]');if(y)y.focus();return}
+  if('sdelno' in b.dataset){statsConfirm=null;renderStats();return}
+  if(b.dataset.sdelyes){const id=b.dataset.sdelyes;statsConfirm=null;Store.remove(id).then(()=>renderStats());return}
   const find=id=>Store.sessions.find(x=>x.id===id);
   if(b.dataset.sopen){const s=find(b.dataset.sopen);if(s)report(s,false,'stats')}
   else if(b.dataset.sedit){const s=find(b.dataset.sedit);if(s)openEditor(s,'stats')}
@@ -961,8 +968,8 @@ function renderStats(){
     const rows=inR.slice().sort((a,b)=>b.start-a.start),shown=statsAll?rows:rows.slice(0,8);
     h+='<section><h2>Sessions in diesem Zeitraum</h2><div class="hlist">'+shown.map(s=>{
       const m=summary(s),d=new Date(s.start),date=d.toLocaleDateString('de-DE',{weekday:'short',day:'numeric',month:'short'})+' · '+hm(s.start);
-      return '<div class="hrow"><button class="hopen" data-sopen="'+s.id+'"><span class="hdate">'+esc(date)+'</span><span class="hmeta"><b>'+dur(m.L)+'</b> · '+Math.round(m.ratio*100)+' % Fokus · Pomodori '+m.done+' von '+s.target+'</span></button><button class="hdel hedit" data-sedit="'+s.id+'" aria-label="Session vom '+esc(date)+' bearbeiten" title="Bearbeiten">✎</button></div>';
-    }).join('')+'</div>'+(rows.length>8?'<button class="textbtn" id="statsMore" style="align-self:flex-start">'+(statsAll?'Weniger anzeigen':'Alle '+rows.length+' Sessions anzeigen')+'</button>':'')+'<p class="note">Mit ✎ korrigierst du eine Session, z. B. wenn ein Pomodoro zu lang gelaufen ist.</p></section>';
+      return '<div class="hrow"><button class="hopen" data-sopen="'+s.id+'"><span class="hdate">'+esc(date)+'</span><span class="hmeta"><b>'+dur(m.L)+'</b> · '+Math.round(m.ratio*100)+' % Fokus · Pomodori '+m.done+' von '+s.target+'</span></button><button class="hdel hedit" data-sedit="'+s.id+'" aria-label="Session vom '+esc(date)+' bearbeiten" title="Bearbeiten">✎</button><button class="hdel" data-sdel="'+s.id+'" aria-label="Session vom '+esc(date)+' löschen" title="Löschen">×</button></div>';
+    }).join('').replace(/<div class="hrow"><button class="hopen" data-sopen="([^"]+)"><span class="hdate">([^<]*)<\/span>.*?<\/div>/g,(row,id,date)=>id===statsConfirm?'<div class="hrow"><div class="hconfirm"><span>Session vom '+date+' löschen?</span><div class="row"><button class="primary small warn" data-sdelyes="'+id+'">Löschen</button><button class="ghost small" data-sdelno>Abbrechen</button></div></div></div>':row)+'</div>'+(rows.length>8?'<button class="textbtn" id="statsMore" style="align-self:flex-start">'+(statsAll?'Weniger anzeigen':'Alle '+rows.length+' Sessions anzeigen')+'</button>':'')+'<p class="note">Mit ✎ korrigierst du eine Session, z. B. wenn ein Pomodoro zu lang gelaufen ist.</p></section>';
   }
   body.innerHTML=h;
   const ta=$('toAll');if(ta)ta.onclick=()=>{range='all';renderStats()};
@@ -1063,7 +1070,7 @@ $('editBtn').onclick=()=>{if(reportD&&reportD.id)openEditor(reportD,reportCtx)};
 let ED=null;
 function openEditor(s,back){
   ED={orig:s,back,rows:s.phases.map(p=>({type:p.type,ms:p.end-p.start,reset:!!p.reset,changed:false}))};
-  $('edTarget').value=s.target;$('edMsg').textContent='';
+  $('edTarget').value=s.target;$('edMsg').textContent='';$('edDelConfirm').hidden=true;
   $('edDate').textContent=new Date(s.start).toLocaleDateString('de-DE',{weekday:'long',day:'numeric',month:'long'})+' · Start '+hm(s.start);
   show('vEdit');renderEditor();window.scrollTo(0,0);
 }
@@ -1117,6 +1124,15 @@ $('edList').addEventListener('click',e=>{
 });
 $('edTarget').addEventListener('input',updateEditorMeta);
 $('edCancel').onclick=()=>{const o=ED.orig,b=ED.back;ED=null;report(o,false,b)};
+$('edDelete').onclick=()=>{$('edDelConfirm').hidden=false;$('edDelYes').focus()};
+$('edDelNo').onclick=()=>{$('edDelConfirm').hidden=true};
+$('edDelYes').onclick=async()=>{
+  const b=ED.back,ok=await Store.remove(ED.orig.id);
+  if(!ok){$('edMsg').textContent='Löschen hat nicht geklappt. Versuch es gleich noch einmal.';$('edDelConfirm').hidden=true;return}
+  ED=null;$('edDelConfirm').hidden=true;$('histMsg').textContent='Session gelöscht.';
+  if(b==='stats'){show('vStats');renderStats();window.scrollTo(0,0)}
+  else{show('vSetup');renderSetup();$('histSec').scrollIntoView({block:'start'})}
+};
 $('edSave').onclick=async()=>{
   const rec=edBuild();if(!rec||summary(rec).L<60000)return;
   $('edSave').disabled=true;
